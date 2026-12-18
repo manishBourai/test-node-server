@@ -36,6 +36,7 @@ jobs:
       - name: Configure SSH
         env:
           SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SERVER_SSH_PASSPHRASE: ${{ secrets.SERVER_SSH_PASSPHRASE }}
           SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
         run: |
           set -eu
@@ -51,6 +52,24 @@ jobs:
 
           chmod 600 ~/.ssh/deploy_key
           chmod 600 ~/.ssh/known_hosts
+
+          eval "$(ssh-agent -s)"
+          {
+            printf 'SSH_AUTH_SOCK=%s\n' "$SSH_AUTH_SOCK"
+            printf 'SSH_AGENT_PID=%s\n' "$SSH_AGENT_PID"
+          } >> "$GITHUB_ENV"
+
+          cat > "$RUNNER_TEMP/ssh-askpass" <<'EOF'
+          #!/bin/sh
+          printf '%s\n' "$SERVER_SSH_PASSPHRASE"
+          EOF
+          chmod 700 "$RUNNER_TEMP/ssh-askpass"
+
+          export SSH_ASKPASS="$RUNNER_TEMP/ssh-askpass"
+          export SSH_ASKPASS_REQUIRE=force
+          export DISPLAY="${DISPLAY:-:0}"
+          ssh-add ~/.ssh/deploy_key </dev/null
+          rm -f "$RUNNER_TEMP/ssh-askpass"
 
       - name: Upload application files
         env:
