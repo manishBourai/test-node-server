@@ -1,0 +1,115 @@
+
+name: Deploy test Node.js server
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-test-node-server
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20.20.2'
+
+      - name: Install and validate dependencies
+        run: |
+          npm ci
+          node --check server.js
+
+      - name: Configure SSH
+        env:
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+        run: |
+          set -eu
+
+          test -n "$SERVER_SSH_KEY"
+          test -n "$SERVER_KNOWN_HOSTS"
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$SERVER_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          chmod 600 ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Upload application files
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+        run: |
+          set -eu
+
+          APP_DIR="/var/www/569a273d-2a91-4b42-9e8e-3291f181463f/test-node-server"
+
+          rsync -az \
+            --exclude='.git/' \
+            --exclude='node_modules/' \
+            --exclude='.env' \
+            --exclude='.htaccess' \
+            --exclude='tmp/' \
+            --exclude='milesweb_known_hosts' \
+            -e "ssh -p ${SERVER_PORT} -i ${HOME}/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes" \
+            ./ \
+            "${SERVER_USER}@${SERVER_HOST}:${APP_DIR}/"
+
+      - name: Install production dependencies and restart Passenger
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+        run: |
+          set -eu
+
+          ssh \
+            -p "$SERVER_PORT" \
+            -i "$HOME/.ssh/deploy_key" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$SERVER_USER@$SERVER_HOST" '
+              set -eu
+
+              APP_DIR="/var/www/569a273d-2a91-4b42-9e8e-3291f181463f/test-node-server"
+              NODE_BIN="/var/www/569a273d-2a91-4b42-9e8e-3291f181463f/.nvm/versions/node/v20.20.2/bin"
+
+              cd "$APP_DIR"
+
+              if [ "$(pwd -P)" != "$APP_DIR" ]; then
+                echo "Unexpected deployment directory. Aborting."
+                exit 1
+              fi
+
+              test -f .htaccess
+              test -f package.json
+              test -f package-lock.json
+
+              export PATH="$NODE_BIN:$PATH"
+
+              npm ci --omit=dev
+
+              mkdir -p tmp
+              touch tmp/restart.txt
+
+              echo "Test application deployment completed."
+            '
