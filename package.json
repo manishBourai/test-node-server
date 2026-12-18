@@ -1,0 +1,14 @@
+{
+  "name": "express-health-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A minimal Express backend with a health endpoint.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.1.0"
+  }
+}
